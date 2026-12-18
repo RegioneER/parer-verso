@@ -26,13 +26,22 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.datasource.lookup.JndiDataSourceLookup;
+import org.springframework.security.authentication.AuthenticationTrustResolver;
+import org.springframework.security.authentication.AuthenticationTrustResolverImpl;
+import org.springframework.security.authentication.InsufficientAuthenticationException;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.saml2.provider.service.metadata.OpenSamlMetadataResolver;
 import org.springframework.security.saml2.provider.service.web.DefaultRelyingPartyRegistrationResolver;
 import org.springframework.security.saml2.provider.service.web.RelyingPartyRegistrationResolver;
 import org.springframework.security.saml2.provider.service.web.Saml2MetadataFilter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.access.AccessDeniedHandlerImpl;
+import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
+import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
 import org.springframework.security.web.header.HeaderWriterFilter;
@@ -61,6 +70,7 @@ public class SecurityConfiguration extends ParerSecurityConfiguration {
     private VersoSaml2AuthenticationSuccessHandler successHandler;
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SecurityConfiguration.class);
+    private static final String LOGIN_PAGE = "/discovery";
 
     public SecurityConfiguration() {
         nomeApplicazione = "verso";
@@ -101,7 +111,7 @@ public class SecurityConfiguration extends ParerSecurityConfiguration {
                 .requestMatchers("/ModificaPsw.html").permitAll()
                 .requestMatchers("/saml/SingleLogout/alias/" + nomeApplicazione).permitAll()
                 .requestMatchers("/rest/**").permitAll().requestMatchers("/saml/**").permitAll()
-                .requestMatchers("/saml2/**").permitAll().requestMatchers("/pro/*").authenticated()
+                .requestMatchers("/saml2/**").permitAll().requestMatchers("/pro/**").authenticated()
                 .requestMatchers("/*.html").authenticated().requestMatchers("/*.jsp")
                 .authenticated().requestMatchers("/*.json").authenticated().anyRequest()
                 .permitAll()).addFilterBefore(filter, HeaderWriterFilter.class)
@@ -114,12 +124,19 @@ public class SecurityConfiguration extends ParerSecurityConfiguration {
                     // boolean matchJson =
                     // AntPathRequestMatcher.antMatcher("*.json").matches(request);
                     return metodiOk && matchPro;
-                })).saml2Login(saml2 -> {
+                }))
+                .exceptionHandling(
+                        exceptions -> exceptions.accessDeniedHandler(accessDeniedHandler()))
+                .saml2Login(saml2 -> {
                     saml2.successHandler(successHandler);
-                    saml2.loginPage("/discovery");
+                    saml2.loginPage(LOGIN_PAGE);
                     saml2.loginProcessingUrl("/saml/SSO/alias/{registrationId}");
                 }).logout(logout -> logout.logoutSuccessUrl("/pages/Logout.jsp"))
                 .saml2Logout(saml2 -> {
+                    // LogoutRequest dell'IdP (SLO avviato da un'altra applicazione): chiude la
+                    // sessione
+                    // locale e risponde all'IdP, che prosegue fino al post_logout_redirect_uri.
+                    saml2.logoutRequest().logoutUrl("/saml/SingleLogout/alias/{registrationId}");
                     saml2.logoutResponse().logoutUrl("/saml/SingleLogout/alias/{registrationId}");
                     saml2.logoutUrl("/logout");
                 });
@@ -136,6 +153,25 @@ public class SecurityConfiguration extends ParerSecurityConfiguration {
                     filter1.getClass().getName(), nomeApplicazione);
         }
         return catena;
+    }
+
+    static AccessDeniedHandler accessDeniedHandler() {
+        AuthenticationTrustResolver trustResolver = new AuthenticationTrustResolverImpl();
+        AccessDeniedHandler deniedHandler = new AccessDeniedHandlerImpl();
+        LoginUrlAuthenticationEntryPoint loginEntryPoint = new LoginUrlAuthenticationEntryPoint(
+                LOGIN_PAGE);
+        return (request, response, exception) -> {
+            Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+            if (exception instanceof CsrfException && (authentication == null
+                    || !authentication.isAuthenticated()
+                    || trustResolver.isAnonymous(authentication))) {
+                loginEntryPoint.commence(request, response,
+                        new InsufficientAuthenticationException("Authentication required",
+                                exception));
+            } else {
+                deniedHandler.handle(request, response, exception);
+            }
+        };
     }
 
     @Bean

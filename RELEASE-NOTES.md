@@ -1,4 +1,4 @@
-## 3.7.0 (04-11-2026)
+## 3.8.0 (18-12-2026)
 
 ### Novità: 1
-- [#41403](https://parermine.regione.emilia-romagna.it/issues/41403) Aumento limite dimensione file da caricare a 2GB
+- [#41546](https://parermine.regione.emilia-romagna.it/issues/41546) Adeguamento Single Logout SAML con Keycloak (SLO)
